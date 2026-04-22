@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ベジサポ - カレンダー水やり管理</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap');
+        
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+        
+        .animate-pop { animation: pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes pop {
+            0% { transform: scale(0.9); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 4px;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 pb-24 select-none">
+
+    <!-- Header -->
+    <header class="bg-emerald-800 text-white p-4 shadow-lg sticky top-0 z-40 flex justify-between items-center">
+        <div class="flex items-center gap-2">
+            <i class="fa-solid fa-seedling text-emerald-300 text-xl"></i>
+            <h1 class="text-lg font-bold tracking-tight">ベジサポ</h1>
+        </div>
+        <button id="add-btn" class="bg-white text-emerald-800 w-9 h-9 rounded-full flex items-center justify-center shadow-md active:scale-90 transition-transform">
+            <i class="fa-solid fa-plus"></i>
+        </button>
+    </header>
+
+    <main id="main-content" class="max-w-md mx-auto p-4">
+        <!-- 内容はJavaScriptで動的に生成されます -->
+    </main>
+
+    <!-- Navigation -->
+    <nav class="fixed bottom-0 inset-x-0 h-20 bg-white/80 backdrop-blur-xl border-t border-slate-100 flex justify-around items-center px-6 z-40 safe-bottom">
+        <button id="nav-garden" class="flex flex-col items-center text-emerald-700">
+            <i class="fa-solid fa-leaf text-xl"></i>
+            <span class="text-[8px] font-black mt-1 uppercase">My Garden</span>
+        </button>
+        <button id="nav-camera" class="bg-emerald-600 text-white w-14 h-14 rounded-full -mt-10 border-4 border-white shadow-xl flex items-center justify-center active:scale-90 transition-transform">
+            <i class="fa-solid fa-camera text-xl"></i>
+        </button>
+        <button id="nav-guide" class="flex flex-col items-center text-slate-300">
+            <i class="fa-solid fa-book-open text-xl"></i>
+            <span class="text-[8px] font-black mt-1 uppercase">Guide</span>
+        </button>
+    </nav>
+
+    <!-- Modals -->
+    <div id="modal-overlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] hidden flex items-end sm:items-center justify-center p-4">
+        <!-- Add Veggie Modal -->
+        <div id="add-modal" class="relative bg-white w-full max-w-md rounded-t-[3rem] p-8 max-h-[80vh] overflow-y-auto hidden animate-pop">
+            <h2 class="text-xl font-bold mb-6">育てる野菜を選ぶ</h2>
+            <div id="veggie-selector-grid" class="grid grid-cols-2 gap-3 mb-8">
+                <!-- 野菜リストがここに入ります -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Detail View -->
+    <div id="detail-view" class="fixed inset-0 z-[50] bg-white hidden flex flex-col overflow-y-auto pb-20">
+        <!-- 詳細内容がここに入ります -->
+    </div>
+
+    <!-- AI Diagnosis View -->
+    <div id="diagnosis-view" class="fixed inset-0 z-[110] bg-white p-6 overflow-y-auto hidden">
+        <div class="flex justify-between items-center mb-6">
+            <h2 class="text-xl font-bold flex items-center gap-2 text-emerald-700"><i class="fa-solid fa-wand-magic-sparkles"></i> AI診断結果</h2>
+            <button id="close-diagnosis" class="p-2 bg-slate-100 rounded-full"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div id="diagnosis-content" class="space-y-4">
+            <!-- 診断結果がここに入ります -->
+        </div>
+    </div>
+
+    <!-- Camera UI -->
+    <div id="camera-ui" class="fixed inset-0 z-[120] bg-black hidden flex flex-col">
+        <div class="p-6 flex justify-between text-white items-center">
+            <button id="close-camera" class="bg-white/10 p-3 rounded-full"><i class="fa-solid fa-xmark"></i></button>
+            <span class="font-bold text-sm">PLANT SCAN</span>
+            <div class="w-12"></div>
+        </div>
+        <div class="flex-1 relative overflow-hidden flex items-center justify-center">
+            <video id="video" autoplay playsinline class="w-full h-full object-cover"></video>
+        </div>
+        <div class="p-12 flex justify-center bg-black">
+            <button id="capture-btn" class="w-20 h-20 bg-white rounded-full border-[6px] border-slate-800 active:scale-90 transition-transform"></button>
+        </div>
+        <canvas id="canvas" class="hidden"></canvas>
+    </div>
+
+    <script>
+        const apiKey = ""; // APIキーは実行環境から提供されます
+
+        const VEGGIE_DATABASE = {
+            "ミニトマト": { season: "夏", desc: "ベランダでも育てやすく、たくさんの実がつきます。", tips: "脇芽かきが重要。乾燥気味に育てると甘くなります。", trivia: "トマトは昔、その鮮やかすぎる赤色のせいで「毒がある」と思われ、観賞用でした。", color: "bg-red-50", iconColor: "#ef4444" },
+            "ナス": { season: "夏", desc: "太陽と水が大好物な、夏野菜の主役です。", tips: "「ナスは水で育つ」と言われるほど水が必要です。肥料切れにも注意。", trivia: "ナスの花は咲いた花のほとんどが実になります。", color: "bg-purple-50", iconColor: "#581c87" },
+            "キュウリ": { season: "夏", desc: "シャキシャキした食感が魅力。成長の速さに驚きます。", tips: "1日で数センチ伸びることも。大きくなりすぎると味が落ちるので早めに収穫。", color: "bg-emerald-50", iconColor: "#166534" },
+            "イチゴ": { season: "春", desc: "甘酸っぱい香りが広がる、家庭菜園で一番人気のフルーツ野菜。", tips: "肥料をあげすぎると葉ばかり茂ります。冬の寒さに当てることが実をつける秘訣。", color: "bg-rose-50", iconColor: "#e11d48" },
+            "レタス": { season: "春", desc: "必要な分だけ外葉から収穫できます。", tips: "強い日光より、少し涼しい環境を好みます。プランターでも手軽です。", color: "bg-lime-50", iconColor: "#4ade80" },
+            "サツマイモ": { season: "秋", desc: "痩せた土地でも育つ丈夫な野菜。", tips: "肥料を与えすぎると葉だけが育つ「つるボケ」になります。水も控えめでOK。", color: "bg-fuchsia-50", iconColor: "#86198f" }
+        };
+
+        let myGarden = JSON.parse(localStorage.getItem('veggie_garden_html') || '[]');
+        let activeTab = 'garden';
+        let currentMonth = new Date();
+
+        // --- Core Functions ---
+
+        function saveData() {
+            localStorage.setItem('veggie_garden_html', JSON.stringify(myGarden));
+        }
+
+        function render() {
+            const mainContent = document.getElementById('main-content');
+            mainContent.innerHTML = '';
+
+            if (activeTab === 'garden') {
+                renderGarden(mainContent);
+            } else {
+                renderGuide(mainContent);
+            }
+
+            // Update Nav Icons
+            document.getElementById('nav-garden').className = `flex flex-col items-center ${activeTab === 'garden' ? 'text-emerald-700' : 'text-slate-300'}`;
+            document.getElementById('nav-guide').className = `flex flex-col items-center ${activeTab === 'guide' ? 'text-emerald-700' : 'text-slate-300'}`;
+        }
+
+        function renderGarden(container) {
+            container.innerHTML = `<h2 class="text-lg font-bold flex items-center gap-2 text-slate-700 mb-4"><i class="fa-solid fa-sun text-orange-400"></i> マイガーデン</h2>`;
+            
+            if (myGarden.length === 0) {
+                container.innerHTML += `
+                    <div class="bg-white rounded-[2.5rem] p-12 text-center border-2 border-dashed border-slate-200 cursor-pointer" onclick="openAddModal()">
+                        <p class="text-slate-400 font-bold">野菜を植えてみましょう</p>
+                        <p class="text-xs text-emerald-600 mt-2 underline">右上の＋ボタンから野菜を選びましょう！</p>
+                    </div>`;
+                return;
+            }
+
+            myGarden.forEach(veggie => {
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-3xl overflow-hidden shadow-sm border border-slate-100 flex h-28 mb-4 active:scale-[0.98] transition-transform cursor-pointer relative animate-pop";
+                card.onclick = () => openDetail(veggie.id);
+                
+                const lastWatered = veggie.wateringHistory.length > 0 ? "記録あり" : "-";
+                
+                card.innerHTML = `
+                    <div class="w-28 h-full ${veggie.color} p-4 flex items-center justify-center">
+                        <i class="fa-solid fa-seedling text-4xl" style="color: ${VEGGIE_DATABASE[veggie.type].iconColor}"></i>
+                    </div>
+                    <div class="flex-1 p-4 flex flex-col justify-between">
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <h3 class="font-bold text-slate-800 text-md">${veggie.type}</h3>
+                                <p class="text-[10px] text-slate-400">${veggie.startDate} 開始</p>
+                            </div>
+                            <button onclick="deleteVeggie(${veggie.id}, event)" class="p-2 text-slate-200 hover:text-red-400 transition-colors"><i class="fa-solid fa-trash-can"></i></button>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-1.5">
+                                <span class="text-[10px] text-blue-500 font-bold flex items-center gap-1">
+                                    <i class="fa-solid fa-droplet text-[8px]"></i> ${lastWatered}
+                                </span>
+                                <span class="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+                                    合計${veggie.wateringHistory.length}回
+                                </span>
+                            </div>
+                            <button onclick="quickWater(${veggie.id}, event)" class="bg-blue-500 text-white w-9 h-9 rounded-full flex items-center justify-center shadow-md active:scale-90 transition-transform">
+                                <i class="fa-solid fa-droplet"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function renderGuide(container) {
+            container.innerHTML = `<h2 class="text-lg font-bold flex items-center gap-2 text-slate-700 mb-4"><i class="fa-solid fa-book-open text-emerald-600"></i> 野菜図鑑</h2>
+            <div class="grid grid-cols-1 gap-6 pb-4"></div>`;
+            const grid = container.querySelector('div');
+
+            Object.entries(VEGGIE_DATABASE).forEach(([name, data]) => {
+                const item = document.createElement('div');
+                item.className = "bg-white rounded-[2rem] overflow-hidden shadow-sm border border-slate-100 p-4 animate-pop";
+                item.innerHTML = `
+                    <div class="flex gap-4 mb-4">
+                        <div class="w-20 h-20 rounded-2xl ${data.color} p-3 flex items-center justify-center">
+                            <i class="fa-solid fa-seedling text-3xl" style="color: ${data.iconColor}"></i>
+                        </div>
+                        <div class="flex-1">
+                            <span class="text-[9px] font-black bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">${data.season}</span>
+                            <h3 class="font-bold text-lg text-slate-800">${name}</h3>
+                            <p class="text-[10px] text-slate-500 mt-1">${data.desc}</p>
+                        </div>
+                    </div>
+                    <button onclick="addVeggie('${name}')" class="w-full bg-emerald-600 text-white py-3 rounded-2xl text-xs font-bold shadow-sm flex items-center justify-center gap-2 active:scale-95 transition-transform">
+                        <i class="fa-solid fa-plus"></i> この野菜を植える
+                    </button>
+                `;
+                grid.appendChild(item);
+            });
+        }
+
+        // --- Detail & Calendar ---
+
+        function openDetail(id) {
+            const veggie = myGarden.find(v => v.id === id);
+            if (!veggie) return;
+
+            const detailView = document.getElementById('detail-view');
+            detailView.innerHTML = `
+                <div class="h-64 relative flex items-center justify-center ${veggie.color}">
+                    <i class="fa-solid fa-seedling text-[100px]" style="color: ${VEGGIE_DATABASE[veggie.type].iconColor}"></i>
+                    <button onclick="closeDetail()" class="absolute top-8 left-4 bg-white/40 backdrop-blur-md p-2 rounded-full w-10 h-10 flex items-center justify-center"><i class="fa-solid fa-chevron-left"></i></button>
+                    <div class="absolute bottom-6 left-8">
+                        <h2 class="text-3xl font-black text-slate-800">${veggie.type}</h2>
+                        <p class="text-xs text-slate-500 font-bold opacity-60">植え付け日: ${veggie.startDate}</p>
+                    </div>
+                </div>
+                <div class="px-6 py-6 space-y-6">
+                    <!-- Calendar -->
+                    <div class="bg-white rounded-3xl p-5 border border-slate-100 shadow-sm">
+                        <div class="flex items-center justify-between mb-4">
+                            <h3 class="text-sm font-black text-slate-800 flex items-center gap-2">
+                                <i class="fa-solid fa-calendar-days text-emerald-600"></i> 水やりカレンダー
+                            </h3>
+                            <span class="text-[10px] font-bold text-slate-400 bg-slate-50 px-3 py-1 rounded-full">
+                                ${currentMonth.getFullYear()}年 ${currentMonth.getMonth() + 1}月
+                            </span>
+                        </div>
+                        <div class="calendar-grid text-center mb-2">
+                            ${['日','月','火','水','木','金','土'].map(d => `<div class="text-[10px] font-bold text-slate-300">${d}</div>`).join('')}
+                        </div>
+                        <div id="calendar-days" class="calendar-grid"></div>
+                        <p class="text-[9px] text-slate-400 mt-4 text-center">日付をタップして水やりを記録・取消できます</p>
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="flex gap-4">
+                        <button onclick="startCamera()" class="flex-1 bg-emerald-600 text-white rounded-2xl p-4 flex flex-col items-center shadow-lg active:scale-95 transition-all">
+                            <i class="fa-solid fa-camera text-xl"></i>
+                            <span class="text-[10px] font-bold mt-1">AI診断</span>
+                        </button>
+                        <button onclick="quickWater(${veggie.id}, event, true)" class="flex-1 bg-blue-500 text-white rounded-2xl p-4 flex flex-col items-center shadow-lg active:scale-95 transition-all">
+                            <i class="fa-solid fa-droplet text-xl"></i>
+                            <span class="text-[10px] font-bold mt-1">今日の水やり</span>
+                        </button>
+                    </div>
+
+                    <div class="bg-amber-50 rounded-3xl p-5 border border-amber-100">
+                        <h3 class="text-[11px] font-black text-amber-600 flex items-center gap-1.5 mb-2"><i class="fa-solid fa-lightbulb"></i> 知って得する豆知識</h3>
+                        <p class="text-xs text-slate-700 leading-relaxed italic">${VEGGIE_DATABASE[veggie.type].trivia || '準備中...'}</p>
+                    </div>
+                </div>
+            `;
+            
+            renderCalendar(veggie);
+            detailView.classList.remove('hidden');
+        }
+
+        function renderCalendar(veggie) {
+            const container = document.getElementById('calendar-days');
+            container.innerHTML = '';
+            
+            const year = currentMonth.getFullYear();
+            const month = currentMonth.getMonth();
+            const firstDay = new Date(year, month, 1).getDay();
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const todayStr = new Date().toISOString().split('T')[0];
+
+            for (let i = 0; i < firstDay; i++) {
+                container.innerHTML += `<div class="aspect-square"></div>`;
+            }
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dateObj = new Date(year, month, d);
+                const dateStr = dateObj.toISOString().split('T')[0];
+                const isWatered = veggie.wateringHistory.includes(dateStr);
+                const isToday = dateStr === todayStr;
+
+                const dayBtn = document.createElement('button');
+                dayBtn.className = `relative aspect-square rounded-xl text-xs font-bold flex flex-col items-center justify-center transition-all active:scale-90
+                    ${isToday ? 'border-2 border-emerald-200' : ''}
+                    ${isWatered ? 'bg-blue-500 text-white shadow-md' : 'bg-slate-50 text-slate-600'}`;
+                
+                dayBtn.innerHTML = `${d} ${isWatered ? '<i class="fa-solid fa-droplet text-[8px] mt-0.5"></i>' : ''}`;
+                dayBtn.onclick = () => toggleWatering(veggie.id, dateStr);
+                container.appendChild(dayBtn);
+            }
+        }
+
+        function toggleWatering(veggieId, dateStr) {
+            const veggie = myGarden.find(v => v.id === veggieId);
+            if (!veggie) return;
+
+            const index = veggie.wateringHistory.indexOf(dateStr);
+            if (index > -1) {
+                veggie.wateringHistory.splice(index, 1);
+            } else {
+                veggie.wateringHistory.push(dateStr);
+            }
+            
+            saveData();
+            openDetail(veggieId); // Re-render detail
+            render(); // Re-render main
+        }
+
+        function closeDetail() {
+            document.getElementById('detail-view').classList.add('hidden');
+        }
+
+        // --- Vegetable Management ---
+
+        function addVeggie(type) {
+            const newPlant = {
+                id: Date.now(),
+                type,
+                startDate: new Date().toLocaleDateString('ja-JP'),
+                wateringHistory: [],
+                color: VEGGIE_DATABASE[type].color
+            };
+            myGarden.push(newPlant);
+            saveData();
+            closeAddModal();
+            activeTab = 'garden';
+            render();
+        }
+
+        function deleteVeggie(id, e) {
+            e.stopPropagation();
+            if (confirm('この野菜の記録を削除してもよろしいですか？')) {
+                myGarden = myGarden.filter(v => v.id !== id);
+                saveData();
+                render();
+            }
+        }
+
+        function quickWater(id, e, isDetail = false) {
+            if (e) e.stopPropagation();
+            const todayStr = new Date().toISOString().split('T')[0];
+            const veggie = myGarden.find(v => v.id === id);
+            
+            if (veggie && !veggie.wateringHistory.includes(todayStr)) {
+                veggie.wateringHistory.push(todayStr);
+                saveData();
+                if (isDetail) openDetail(id);
+                render();
+            }
+        }
+
+        // --- Modals & Camera ---
+
+        function openAddModal() {
+            const overlay = document.getElementById('modal-overlay');
+            const addModal = document.getElementById('add-modal');
+            const grid = document.getElementById('veggie-selector-grid');
+            
+            grid.innerHTML = '';
+            Object.entries(VEGGIE_DATABASE).forEach(([name, data]) => {
+                grid.innerHTML += `
+                    <button onclick="addVeggie('${name}')" class="flex flex-col items-center bg-slate-50 p-4 rounded-3xl border border-slate-100 active:scale-95 transition-all">
+                        <div class="w-14 h-14 rounded-2xl ${data.color} p-3 mb-2 flex items-center justify-center">
+                            <i class="fa-solid fa-seedling text-2xl" style="color: ${data.iconColor}"></i>
+                        </div>
+                        <span class="font-bold text-xs">${name}</span>
+                    </button>`;
+            });
+
+            overlay.classList.remove('hidden');
+            addModal.classList.remove('hidden');
+        }
+
+        function closeAddModal() {
+            document.getElementById('modal-overlay').classList.add('hidden');
+            document.getElementById('add-modal').classList.add('hidden');
+        }
+
+        // Camera Simulation
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+
+        async function startCamera() {
+            document.getElementById('camera-ui').classList.remove('hidden');
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                video.srcObject = stream;
+            } catch (err) {
+                console.error("Camera error:", err);
+                alert("カメラにアクセスできませんでした");
+                stopCamera();
+            }
+        }
+
+        function stopCamera() {
+            if (video.srcObject) {
+                video.srcObject.getTracks().forEach(track => track.stop());
+            }
+            document.getElementById('camera-ui').classList.add('hidden');
+        }
+
+        async function runDiagnosis(imageData) {
+            document.getElementById('diagnosis-view').classList.remove('hidden');
+            const content = document.getElementById('diagnosis-content');
+            content.innerHTML = `
+                <div class="flex flex-col items-center justify-center h-64 gap-4">
+                    <div class="w-10 h-10 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
+                    <p class="font-bold text-emerald-600">AIが葉の状態を分析中...</p>
+                </div>`;
+
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: "この植物の健康診断をして、初心者にわかりやすくアドバイスしてください。" }, { inlineData: { mimeType: "image/jpeg", data: imageData.split(',')[1] } }] }],
+                        systemInstruction: { parts: [{ text: "植物の専門医として回答してください。" }] }
+                    })
+                });
+                
+                const data = await response.json();
+                const analysis = data.candidates?.[0]?.content?.parts?.[0]?.text || "分析結果を取得できませんでした。";
+                
+                content.innerHTML = `
+                    <div class="relative overflow-hidden rounded-3xl shadow-md h-48">
+                        <img src="${imageData}" class="w-full h-full object-cover">
+                    </div>
+                    <div class="bg-emerald-50 rounded-3xl p-5 border border-emerald-100">
+                        <p class="text-sm text-slate-700 whitespace-pre-line leading-relaxed">${analysis}</p>
+                    </div>
+                    <button onclick="document.getElementById('diagnosis-view').classList.add('hidden')" class="w-full py-4 bg-emerald-600 text-white rounded-2xl font-bold">閉じる</button>
+                `;
+            } catch (err) {
+                content.innerHTML = `<p class="text-red-500">エラーが発生しました。インターネット接続を確認してください。</p>`;
+            }
+        }
+
+        // --- Event Listeners ---
+
+        document.getElementById('nav-garden').onclick = () => { activeTab = 'garden'; render(); };
+        document.getElementById('nav-guide').onclick = () => { activeTab = 'guide'; render(); };
+        document.getElementById('nav-camera').onclick = startCamera;
+        document.getElementById('add-btn').onclick = openAddModal;
+        document.getElementById('close-camera').onclick = stopCamera;
+        document.getElementById('close-diagnosis').onclick = () => document.getElementById('diagnosis-view').classList.add('hidden');
+        document.getElementById('modal-overlay').onclick = closeAddModal;
+
+        document.getElementById('capture-btn').onclick = () => {
+            const context = canvas.getContext('2d');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            context.drawImage(video, 0, 0);
+            const dataUrl = canvas.toDataURL('image/jpeg');
+            stopCamera();
+            runDiagnosis(dataUrl);
+        };
+
+        // Initialize
+        render();
+
+    </script>
+</body>
+</html>
